@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Podómetro · TDA</title>
+<style>
+  :root { --fondo:#0f172a; --tarjeta:#1e293b; --texto:#e2e8f0; --suave:#94a3b8; --acento:#38bdf8; --rojo:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--fondo); color:var(--texto);
+         padding:16px; padding-top:max(16px, env(safe-area-inset-top)); }
+  h1 { font-size:1.1rem; margin:0 0 12px; color:var(--suave); font-weight:600; }
+  .grande { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .tarjeta { background:var(--tarjeta); border-radius:14px; padding:14px; }
+  .valor { font-size:3rem; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+  .etiqueta { color:var(--suave); font-size:.85rem; margin-top:6px; }
+  canvas { width:100%; height:200px; display:block; margin-top:12px; background:var(--tarjeta); border-radius:14px; }
+  .botones { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  button { font-size:1rem; padding:14px; border:0; border-radius:12px; background:#334155; color:var(--texto); font-weight:600; }
+  button.principal { background:var(--acento); color:#082f49; grid-column:1 / -1; font-size:1.15rem; }
+  button:disabled { opacity:.4; }
+  .info { margin-top:12px; font-size:.8rem; color:var(--suave); line-height:1.5; font-variant-numeric:tabular-nums; }
+  .aviso { color:var(--rojo); }
+</style>
+</head>
+<body>
+  <h1>Podómetro · TDA</h1>
+
+  <div class="grande">
+    <div class="tarjeta"><div class="valor" id="pasos">0</div><div class="etiqueta">pasos</div></div>
+    <div class="tarjeta"><div class="valor" id="cadencia">–</div><div class="etiqueta">pasos/min</div></div>
+  </div>
+
+  <canvas id="grafica"></canvas>
+
+  <div class="botones">
+    <button class="principal" id="bEmpezar">Empezar</button>
+    <button id="bReiniciar">Reiniciar</button>
+    <button id="bCSV" disabled>Descargar CSV</button>
+  </div>
+
+  <div class="info" id="info">Pulsa «Empezar» y camina con el móvil en la mano o en el bolsillo.</div>
+
+<script src="podometro.js"></script>
+<script>
+  // ------------------------- Estado -------------------------
+  let pod = new Podometro();
+  let midiendo = false;
+  let crudo = [];          // muestras del sensor: [t, x, y, z]
+  let procesado = [];      // salida: [n, t, y, esPaso]
+  let ultimosTiempos = []; // para medir la fs real del sensor
+  let wakeLock = null;
+
+  const $ = id => document.getElementById(id);
+  const cv = $('grafica'), ctx = cv.getContext('2d');
+
+  // ------------------------- Sensor -------------------------
+  function alMoverse(e) {
+    const a = e.accelerationIncludingGravity;
+    if (!a || a.x === null) return;
+    const t = e.timeStamp / 1000;                 // s
+    crudo.push([t, a.x, a.y, a.z]);
+    ultimosTiempos.push(t);
+    if (ultimosTiempos.length > 200) ultimosTiempos.shift();
+
+    const n0 = pod.ny;
+    pod.push(t, a.x, a.y, a.z);
+    for (let k = n0; k < pod.ny; k++)
+      procesado.push([k, pod.t0 + k / pod.c.fs, pod.Y(k), 0]);
+    // Marcar los pasos detectados (se detectan con 1 muestra de retraso)
+    const ip = pod.indicesPasos;
+    if (ip.length) { const k = ip[ip.length - 1]; if (procesado[k] && !procesado[k][3]) procesado[k][3] = 1; }
+  }
+
+  async function empezar() {
+    // iOS 13+: hay que pedir permiso explícitamente tras un toque del usuario
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      try {
+        const r = await DeviceMotionEvent.requestPermission();
+        if (r !== 'granted') { aviso('Permiso de sensores denegado.'); return; }
+      } catch (err) { aviso('No se pudo pedir permiso: ' + err); return; }
+    }
+    if (!('DeviceMotionEvent' in window)) { aviso('Este navegador no da acceso al acelerómetro.'); return; }
+    window.addEventListener('devicemotion', alMoverse);
+    midiendo = true;
+    $('bEmpezar').textContent = 'Parar';
+    $('bCSV').disabled = true;
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+  }
+
+  function parar() {
+    window.removeEventListener('devicemotion', alMoverse);
+    midiendo = false;
+    $('bEmpezar').textContent = 'Continuar';
+    $('bCSV').disabled = crudo.length === 0;
+    if (wakeLock) { wakeLock.release(); wakeLock = null; }
+  }
+
+  function reiniciar() {
+    if (midiendo) parar();
+    pod = new Podometro(); crudo = []; procesado = []; ultimosTiempos = [];
+    $('bEmpezar').textContent = 'Empezar';
+    $('bCSV').disabled = true;
+    $('pasos').textContent = '0'; $('cadencia').textContent = '–';
+  }
+
+  function aviso(txt) { $('info').innerHTML = '<span class="aviso">' + txt + '</span>'; }
+
+  // --------------------- Exportar CSV -----------------------
+  function descargar(nombre, filas, cabecera) {
+    const txt = cabecera + '\n' + filas.map(f => f.join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([txt], { type: 'text/csv' }));
+    const a = document.createElement('a'); a.href = url; a.download = nombre;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function exportar() {
+    const sello = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    descargar('crudo_' + sello + '.csv', crudo, 't,x,y,z');
+    setTimeout(() => descargar('procesado_' + sello + '.csv', procesado, 'n,t,y,paso'), 500);
+  }
+
+  // ------------------------ Interfaz ------------------------
+  function dibujar() {
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    const seg = 10, { datos, inicio } = pod.ultimos(seg);
+    const N = seg * pod.c.fs;
+    let A = 3; for (const v of datos) A = Math.max(A, Math.abs(v) * 1.1);
+    const X = i => (i / (N - 1)) * W;
+    const Y = v => H / 2 - (v / A) * (H / 2 - 8);
+
+    // eje cero y umbral
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(W, Y(0)); ctx.stroke();
+    ctx.setLineDash([5, 5]); ctx.strokeStyle = '#64748b';
+    ctx.beginPath(); ctx.moveTo(0, Y(pod.umbral)); ctx.lineTo(W, Y(pod.umbral)); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // señal filtrada
+    const off = N - datos.length;
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath();
+    for (let i = 0; i < datos.length; i++) {
+      const px = X(off + i), py = Y(datos[i]);
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.stroke();
+
+    // pasos detectados
+    ctx.fillStyle = '#f87171';
+    for (const k of pod.indicesPasos) {
+      const i = k - inicio; if (i < 0 || i >= datos.length) continue;
+      ctx.beginPath(); ctx.arc(X(off + i), Y(datos[i]), 5, 0, 2 * Math.PI); ctx.fill();
+    }
+
+    // textos
+    $('pasos').textContent = pod.pasos;
+    $('cadencia').textContent = pod.cadencia ? Math.round(pod.cadencia) : '–';
+    if (midiendo) {
+      let fsReal = 0;
+      if (ultimosTiempos.length > 10)
+        fsReal = (ultimosTiempos.length - 1) / (ultimosTiempos[ultimosTiempos.length - 1] - ultimosTiempos[0]);
+      const arrancando = pod.ny < pod.nArranque;
+      $('info').innerHTML =
+        `Sensor: ${fsReal.toFixed(1)} Hz (no uniforme) → rejilla ${pod.c.fs} Hz<br>` +
+        `FIR paso banda ${pod.c.f1}–${pod.c.f2} Hz · ${pod.h.length} coef. · retardo ${(pod.c.ordenFIR / 2 / pod.c.fs).toFixed(1)} s<br>` +
+        `Umbral: ${pod.umbral.toFixed(2)} m/s² · muestras: ${crudo.length}` +
+        (arrancando ? '<br><b>Llenando el filtro…</b>' : '');
+    }
+    requestAnimationFrame(dibujar);
+  }
+
+  $('bEmpezar').onclick = () => midiendo ? parar() : empezar();
+  $('bReiniciar').onclick = reiniciar;
+  $('bCSV').onclick = exportar;
+  requestAnimationFrame(dibujar);
+</script>
+</body>
+</html>
