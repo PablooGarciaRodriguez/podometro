@@ -87,6 +87,11 @@ class Podometro {
     this.umbral = c.umbralMin;
     // Arranque del filtro: no se cuentan pasos hasta llenar el FIR
     this.nArranque = this.L;
+    // Versión 2: confirmación por regularidad de la zancada
+    this.v2 = { buf: [], conf: false, ultimo: null };
+    this.pasosV2 = 0;
+    this.indicesV2 = [];
+    this.sumInt = 0; this.nInt = 0;   // para la cadencia media de la sesión
   }
 
   // Valor de y con índice absoluto k (debe estar en el historial)
@@ -155,6 +160,7 @@ class Podometro {
         this.ultimoPaso = k;
         this.indicesPasos.push(k);
         if (this.indicesPasos.length > 400) this.indicesPasos.shift();
+        this._regularidad(k);
       }
     }
 
@@ -188,6 +194,48 @@ class Podometro {
     }
     return 0;
   }
+
+  // -------------------------------------------------------------------
+  // Versión 2: un pico solo cuenta como paso si forma parte de una marcha
+  // REGULAR. Los candidatos se guardan en un buffer hasta tener nConf
+  // seguidos cuyas ZANCADAS (2 pasos) duran lo mismo (±tol); entonces se
+  // confirman todos. Con la marcha confirmada se acepta cada pico mientras
+  // no haya una pausa mayor que maxGap. (Igual que confirmarRegularidad.m)
+  // -------------------------------------------------------------------
+  _regularidad(k) {
+    const maxGap = Math.round(1.5 * this.c.fs), tol = 0.25, nConf = 5;
+    const s = this.v2;
+    if (s.conf) {
+      if (k - s.ultimo <= maxGap) { this._aceptarV2([k], true); return; }
+      s.conf = false; s.buf = [k]; return;                 // pausa: se reinicia
+    }
+    const b = s.buf;
+    if (b.length === 0) { b.push(k); return; }
+    if (k - b[b.length - 1] > maxGap) { s.buf = [k]; return; }
+    const L = b.length;
+    if (L >= 3) {
+      const zAnt = b[L - 1] - b[L - 3], zNue = k - b[L - 2];
+      if (Math.abs(zNue - zAnt) > tol * zAnt) { s.buf = [b[L - 2], b[L - 1], k]; return; }
+    }
+    b.push(k);
+    if (b.length >= nConf) { this._aceptarV2(b, false); s.buf = []; s.conf = true; }
+  }
+
+  _aceptarV2(lista, continua) {
+    const s = this.v2;
+    for (let i = 0; i < lista.length; i++) {
+      const k = lista[i];
+      const prev = i > 0 ? lista[i - 1] : (continua ? s.ultimo : null);
+      if (prev !== null) { this.sumInt += k - prev; this.nInt++; }
+      this.indicesV2.push(k);
+      this.pasosV2++;
+      s.ultimo = k;
+    }
+    if (this.indicesV2.length > 400) this.indicesV2.splice(0, this.indicesV2.length - 400);
+  }
+
+  // Cadencia media de la sesión (solo intervalos dentro de la marcha)
+  cadenciaMedia() { return this.nInt ? 60 * this.c.fs * this.nInt / this.sumInt : 0; }
 
   // Últimos 'seg' segundos de la salida filtrada (para la gráfica)
   ultimos(seg) {

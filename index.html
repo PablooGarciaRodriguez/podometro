@@ -27,8 +27,8 @@
   <h1>Podómetro · TDA</h1>
 
   <div class="grande">
-    <div class="tarjeta"><div class="valor" id="pasos">0</div><div class="etiqueta">pasos</div></div>
-    <div class="tarjeta"><div class="valor" id="cadencia">–</div><div class="etiqueta">pasos/min</div></div>
+    <div class="tarjeta"><div class="valor" id="pasos">0</div><div class="etiqueta">pasos · <span id="pasosV1">sin filtro: 0</span></div></div>
+    <div class="tarjeta"><div class="valor" id="cadencia">–</div><div class="etiqueta">pasos/min · <span id="cadMedia">media –</span></div></div>
   </div>
 
   <canvas id="grafica"></canvas>
@@ -36,10 +36,11 @@
   <div class="botones">
     <button class="principal" id="bEmpezar">Empezar</button>
     <button id="bReiniciar">Reiniciar</button>
-    <button id="bCSV" disabled>Descargar CSV</button>
+    <button id="bCSV" disabled>Exportar CSV</button>
   </div>
 
-  <div class="info" id="info">Pulsa «Empezar» y camina con el móvil en la mano o en el bolsillo.</div>
+  <div class="info" id="info">Pulsa «Empezar» y camina con el móvil en la mano o en el bolsillo.<br>
+  Puntos rojos: pasos confirmados (marcha regular) · grises: picos descartados o pendientes.</div>
 
 <script src="podometro.js"></script>
 <script>
@@ -47,7 +48,8 @@
   let pod = new Podometro();
   let midiendo = false;
   let crudo = [];          // muestras del sensor: [t, x, y, z]
-  let procesado = [];      // salida: [n, t, y, esPaso]
+  let procesado = [];      // salida: [n, t, y, paso (v1), paso_v2]
+  let nV2 = 0;             // pasos v2 ya marcados en 'procesado'
   let ultimosTiempos = []; // para medir la fs real del sensor
   let wakeLock = null;
 
@@ -66,10 +68,16 @@
     const n0 = pod.ny;
     pod.push(t, a.x, a.y, a.z);
     for (let k = n0; k < pod.ny; k++)
-      procesado.push([k, pod.t0 + k / pod.c.fs, pod.Y(k), 0]);
+      procesado.push([k, pod.t0 + k / pod.c.fs, pod.Y(k), 0, 0]);
     // Marcar los pasos detectados (se detectan con 1 muestra de retraso)
     const ip = pod.indicesPasos;
     if (ip.length) { const k = ip[ip.length - 1]; if (procesado[k] && !procesado[k][3]) procesado[k][3] = 1; }
+    // Marcar los pasos confirmados por la versión 2 (llegan en bloques)
+    while (nV2 < pod.pasosV2) {
+      const k = pod.indicesV2[pod.indicesV2.length - (pod.pasosV2 - nV2)];
+      if (procesado[k]) procesado[k][4] = 1;
+      nV2++;
+    }
   }
 
   async function empezar() {
@@ -98,26 +106,35 @@
 
   function reiniciar() {
     if (midiendo) parar();
-    pod = new Podometro(); crudo = []; procesado = []; ultimosTiempos = [];
+    pod = new Podometro(); crudo = []; procesado = []; ultimosTiempos = []; nV2 = 0;
     $('bEmpezar').textContent = 'Empezar';
     $('bCSV').disabled = true;
     $('pasos').textContent = '0'; $('cadencia').textContent = '–';
+    $('pasosV1').textContent = 'sin filtro: 0'; $('cadMedia').textContent = 'media –';
   }
 
   function aviso(txt) { $('info').innerHTML = '<span class="aviso">' + txt + '</span>'; }
 
   // --------------------- Exportar CSV -----------------------
-  function descargar(nombre, filas, cabecera) {
-    const txt = cabecera + '\n' + filas.map(f => f.join(',')).join('\n');
-    const url = URL.createObjectURL(new Blob([txt], { type: 'text/csv' }));
-    const a = document.createElement('a'); a.href = url; a.download = nombre;
+  // En iPhone se usa el menú Compartir (guardar en Archivos, mandar por
+  // correo/WhatsApp…), que es más fiable que dos descargas seguidas.
+  function aCSV(filas, cabecera) { return cabecera + '\n' + filas.map(f => f.join(',')).join('\n'); }
+  function descargar(archivo) {
+    const url = URL.createObjectURL(archivo);
+    const a = document.createElement('a'); a.href = url; a.download = archivo.name;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 120000);   // 2 min para aceptar la descarga
   }
-  function exportar() {
+  async function exportar() {
     const sello = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    descargar('crudo_' + sello + '.csv', crudo, 't,x,y,z');
-    setTimeout(() => descargar('procesado_' + sello + '.csv', procesado, 'n,t,y,paso'), 500);
+    const f1 = new File([aCSV(crudo, 't,x,y,z')], 'crudo_' + sello + '.csv', { type: 'text/csv' });
+    const f2 = new File([aCSV(procesado, 'n,t,y,paso,paso_v2')], 'procesado_' + sello + '.csv', { type: 'text/csv' });
+    if (navigator.canShare && navigator.canShare({ files: [f1, f2] })) {
+      try { await navigator.share({ files: [f1, f2], title: 'Podómetro · datos' }); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    descargar(f1);
+    setTimeout(() => descargar(f2), 1500);
   }
 
   // ------------------------ Interfaz ------------------------
@@ -150,16 +167,20 @@
     }
     ctx.stroke();
 
-    // pasos detectados
-    ctx.fillStyle = '#f87171';
+    // candidatos (gris) y pasos confirmados por regularidad (rojo)
+    const confirmados = new Set(pod.indicesV2);
     for (const k of pod.indicesPasos) {
       const i = k - inicio; if (i < 0 || i >= datos.length) continue;
+      ctx.fillStyle = confirmados.has(k) ? '#f87171' : '#64748b';
       ctx.beginPath(); ctx.arc(X(off + i), Y(datos[i]), 5, 0, 2 * Math.PI); ctx.fill();
     }
 
     // textos
-    $('pasos').textContent = pod.pasos;
+    $('pasos').textContent = pod.pasosV2;
+    $('pasosV1').textContent = 'sin filtro: ' + pod.pasos;
     $('cadencia').textContent = pod.cadencia ? Math.round(pod.cadencia) : '–';
+    const cm = pod.cadenciaMedia();
+    $('cadMedia').textContent = 'media ' + (cm ? Math.round(cm) : '–');
     if (midiendo) {
       let fsReal = 0;
       if (ultimosTiempos.length > 10)
