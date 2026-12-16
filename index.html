@@ -182,7 +182,9 @@
     // textos
     $('pasos').textContent = pod.pasosV2;
     $('pasosV1').textContent = 'sin filtro: ' + pod.pasos;
-    $('cadencia').textContent = pod.cadencia ? Math.round(pod.cadencia) : '–';
+    // La cadencia instantánea solo se muestra con la marcha confirmada (v2):
+    // la autocorrelación también "ve" ritmo en gestos periódicos.
+    $('cadencia').textContent = (pod.v2.conf && pod.cadencia) ? Math.round(pod.cadencia) : '–';
     const cm = pod.cadenciaMedia();
     $('cadMedia').textContent = 'media ' + (cm ? Math.round(cm) : '–');
     if (midiendo) {
