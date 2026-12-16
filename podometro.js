@@ -18,10 +18,13 @@ const CONFIG = {
   ordenFIR: 150,       // orden N → N+1 coeficientes, retardo N/2 muestras (1,5 s)
   f1: 0.5,             // Hz, borde inferior de la banda de paso
   f2: 3.0,             // Hz, borde superior de la banda de paso
-  umbralMin: 0.5,      // m/s², umbral mínimo (evita contar ruido estando quieto)
+  umbralMin: 1.5,      // m/s², umbral mínimo (elegido con el barrido: elimina gestos)
   kUmbral: 0.6,        // umbral = max(umbralMin, kUmbral · RMS de los últimos 2 s)
   ventanaRMS: 2.0,     // s
   refractario: 0.3,    // s, tiempo mínimo entre pasos (máx. 200 pasos/min)
+  tolZancada: 0.15,    // ±15 % para CONFIRMAR la marcha (barrido)
+  tolZancadaConf: 0.4, // ±40 % con la marcha ya confirmada (barrido)
+  nConf: 5,            // picos seguidos para confirmar
   ventanaCad: 5.0,     // s, ventana para la cadencia
   lagMin: 0.25,        // s → 240 pasos/min
   lagMax: 0.75,        // s → 80 pasos/min (evita confundir paso con zancada)
@@ -203,11 +206,18 @@ class Podometro {
   // no haya una pausa mayor que maxGap. (Igual que confirmarRegularidad.m)
   // -------------------------------------------------------------------
   _regularidad(k) {
-    const maxGap = Math.round(1.5 * this.c.fs), tol = 0.25, nConf = 5;
-    const s = this.v2;
+    const maxGap = Math.round(1.5 * this.c.fs);
+    const tol = this.c.tolZancada, tolC = this.c.tolZancadaConf, nConf = this.c.nConf;
+    const s = this.v2, I = this.indicesV2;
     if (s.conf) {
-      if (k - s.ultimo <= maxGap) { this._aceptarV2([k], true); return; }
-      s.conf = false; s.buf = [k]; return;                 // pausa: se reinicia
+      if (k - s.ultimo > maxGap) { s.conf = false; s.buf = [k]; return; }   // pausa
+      if (I.length >= 3) {                                  // ¿sigue siendo regular?
+        const zAnt = I[I.length - 1] - I[I.length - 3], zNue = k - I[I.length - 2];
+        if (Math.abs(zNue - zAnt) > tolC * zAnt) {
+          s.conf = false; s.buf = [I[I.length - 2], I[I.length - 1], k]; return;
+        }
+      }
+      this._aceptarV2([k], true); return;
     }
     const b = s.buf;
     if (b.length === 0) { b.push(k); return; }
@@ -218,7 +228,12 @@ class Podometro {
       if (Math.abs(zNue - zAnt) > tol * zAnt) { s.buf = [b[L - 2], b[L - 1], k]; return; }
     }
     b.push(k);
-    if (b.length >= nConf) { this._aceptarV2(b, false); s.buf = []; s.conf = true; }
+    if (b.length >= nConf) {
+      const ya = new Set(I.slice(-3));                      // no contar dos veces
+      const nuevos = b.filter(v => !ya.has(v));
+      const continua = nuevos.length < b.length && s.ultimo !== null;
+      this._aceptarV2(nuevos, continua); s.buf = []; s.conf = true;
+    }
   }
 
   _aceptarV2(lista, continua) {

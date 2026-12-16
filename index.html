@@ -49,7 +49,7 @@
   let midiendo = false;
   let crudo = [];          // muestras del sensor: [t, x, y, z]
   let procesado = [];      // salida: [n, t, y, paso (v1), paso_v2]
-  let nV2 = 0;             // pasos v2 ya marcados en 'procesado'
+  let nV1 = 0, nV2 = 0;    // pasos ya marcados en 'procesado'
   let ultimosTiempos = []; // para medir la fs real del sensor
   let wakeLock = null;
 
@@ -70,8 +70,12 @@
     for (let k = n0; k < pod.ny; k++)
       procesado.push([k, pod.t0 + k / pod.c.fs, pod.Y(k), 0, 0]);
     // Marcar los pasos detectados (se detectan con 1 muestra de retraso)
-    const ip = pod.indicesPasos;
-    if (ip.length) { const k = ip[ip.length - 1]; if (procesado[k] && !procesado[k][3]) procesado[k][3] = 1; }
+    // Marcar TODOS los picos nuevos (puede haber varios si llegan muchas muestras juntas)
+    while (nV1 < pod.pasos) {
+      const k = pod.indicesPasos[pod.indicesPasos.length - (pod.pasos - nV1)];
+      if (procesado[k]) procesado[k][3] = 1;
+      nV1++;
+    }
     // Marcar los pasos confirmados por la versión 2 (llegan en bloques)
     while (nV2 < pod.pasosV2) {
       const k = pod.indicesV2[pod.indicesV2.length - (pod.pasosV2 - nV2)];
@@ -106,7 +110,7 @@
 
   function reiniciar() {
     if (midiendo) parar();
-    pod = new Podometro(); crudo = []; procesado = []; ultimosTiempos = []; nV2 = 0;
+    pod = new Podometro(); crudo = []; procesado = []; ultimosTiempos = []; nV1 = 0; nV2 = 0;
     $('bEmpezar').textContent = 'Empezar';
     $('bCSV').disabled = true;
     $('pasos').textContent = '0'; $('cadencia').textContent = '–';
