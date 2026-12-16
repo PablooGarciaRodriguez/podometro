@@ -23,7 +23,8 @@ const CONFIG = {
   ventanaRMS: 2.0,     // s
   refractario: 0.3,    // s, tiempo mínimo entre pasos (máx. 200 pasos/min)
   tolZancada: 0.15,    // ±15 % para CONFIRMAR la marcha (barrido)
-  tolZancadaConf: 0.4, // ±40 % con la marcha ya confirmada (barrido)
+  tolZancadaConf: Infinity, // con la marcha confirmada no se exige regularidad
+                            // (con ±40 % se perdían pasos al saltarse uno débil)
   nConf: 5,            // picos seguidos para confirmar
   ventanaCad: 5.0,     // s, ventana para la cadencia
   lagMin: 0.25,        // s → 240 pasos/min
@@ -211,7 +212,7 @@ class Podometro {
     const s = this.v2, I = this.indicesV2;
     if (s.conf) {
       if (k - s.ultimo > maxGap) { s.conf = false; s.buf = [k]; return; }   // pausa
-      if (I.length >= 3) {                                  // ¿sigue siendo regular?
+      if (isFinite(tolC) && I.length >= 3) {               // ¿sigue siendo regular?
         const zAnt = I[I.length - 1] - I[I.length - 3], zNue = k - I[I.length - 2];
         if (Math.abs(zNue - zAnt) > tolC * zAnt) {
           s.conf = false; s.buf = [I[I.length - 2], I[I.length - 1], k]; return;
@@ -247,6 +248,11 @@ class Podometro {
       s.ultimo = k;
     }
     if (this.indicesV2.length > 400) this.indicesV2.splice(0, this.indicesV2.length - 400);
+  }
+
+  // ¿Se está andando ahora? (marcha confirmada y último paso hace < 1,5 s)
+  marchaActiva() {
+    return this.v2.conf && (this.ny - 2 - this.v2.ultimo) <= Math.round(1.5 * this.c.fs);
   }
 
   // Cadencia media de la sesión (solo intervalos dentro de la marcha)
