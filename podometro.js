@@ -26,6 +26,10 @@ const CONFIG = {
   tolZancadaConf: Infinity, // con la marcha confirmada no se exige regularidad
                             // (con ±40 % se perdían pasos al saltarse uno débil)
   nConf: 5,            // picos seguidos para confirmar
+  cadCorrer: 140,      // pasos/min: por encima se considera que se corre
+  altura: 1.75,        // m, altura del usuario (para estimar la longitud del paso)
+  kAndar: 0.415,       // longitud del paso andando ≈ 0,415 · altura
+  kCorrer: 0.60,       // longitud del paso corriendo ≈ 0,60 · altura (estimación)
   ventanaCad: 5.0,     // s, ventana para la cadencia
   lagMin: 0.25,        // s → 240 pasos/min
   lagMax: 0.75,        // s → 80 pasos/min (evita confundir paso con zancada)
@@ -96,6 +100,11 @@ class Podometro {
     this.pasosV2 = 0;
     this.indicesV2 = [];
     this.sumInt = 0; this.nInt = 0;   // para la cadencia media de la sesión
+    // Ampliaciones: actividad (andar/correr) y distancia
+    this.cadPasos = 0;      // cadencia de los últimos pasos (pasos/min)
+    this.corriendo = false;
+    this.distancia = 0;     // m
+    this.pasosCorriendo = 0;
   }
 
   // Valor de y con índice absoluto k (debe estar en el historial)
@@ -246,6 +255,7 @@ class Podometro {
       this.indicesV2.push(k);
       this.pasosV2++;
       s.ultimo = k;
+      this._actividad();
     }
     if (this.indicesV2.length > 400) this.indicesV2.splice(0, this.indicesV2.length - 400);
   }
@@ -253,6 +263,33 @@ class Podometro {
   // ¿Se está andando ahora? (marcha confirmada y último paso hace < 1,5 s)
   marchaActiva() {
     return this.v2.conf && (this.ny - 2 - this.v2.ultimo) <= Math.round(1.5 * this.c.fs);
+  }
+
+  // -------------------------------------------------------------------
+  // Ampliación: andar / correr y distancia.
+  // Cadencia de los últimos 4 intervalos entre pasos confirmados (sin
+  // cruzar pausas). Si supera cadCorrer → corriendo. Cada paso suma a la
+  // distancia una longitud de paso proporcional a la altura.
+  // -------------------------------------------------------------------
+  _actividad() {
+    const I = this.indicesV2, maxGap = Math.round(1.5 * this.c.fs);
+    let suma = 0, n = 0;
+    for (let j = I.length - 1; j > 0 && n < 4; j--) {
+      const d = I[j] - I[j - 1];
+      if (d > maxGap) break;
+      suma += d; n++;
+    }
+    if (n > 0) {
+      this.cadPasos = 60 * this.c.fs * n / suma;
+      this.corriendo = this.cadPasos >= this.c.cadCorrer;
+    }
+    if (this.corriendo) this.pasosCorriendo++;
+    this.distancia += this.c.altura * (this.corriendo ? this.c.kCorrer : this.c.kAndar);
+  }
+
+  actividad() {
+    if (!this.marchaActiva()) return 'Quieto';
+    return this.corriendo ? 'Corriendo' : 'Andando';
   }
 
   // Cadencia media de la sesión (solo intervalos dentro de la marcha)

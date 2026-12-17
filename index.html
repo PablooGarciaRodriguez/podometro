@@ -13,6 +13,7 @@
   .grande { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .tarjeta { background:var(--tarjeta); border-radius:14px; padding:14px; }
   .valor { font-size:3rem; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+  .valor.medio { font-size:1.9rem; }
   .etiqueta { color:var(--suave); font-size:.85rem; margin-top:6px; }
   canvas { width:100%; height:200px; display:block; margin-top:12px; background:var(--tarjeta); border-radius:14px; }
   .botones { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
@@ -31,6 +32,11 @@
     <div class="tarjeta"><div class="valor" id="cadencia">–</div><div class="etiqueta">pasos/min · <span id="cadMedia">media –</span></div></div>
   </div>
 
+  <div class="grande" style="margin-top:12px">
+    <div class="tarjeta"><div class="valor medio" id="actividad">Quieto</div><div class="etiqueta">actividad</div></div>
+    <div class="tarjeta"><div class="valor medio" id="distancia">0 m</div><div class="etiqueta">distancia estimada</div></div>
+  </div>
+
   <canvas id="grafica"></canvas>
 
   <div class="botones">
@@ -39,13 +45,19 @@
     <button id="bCSV" disabled>Exportar CSV</button>
   </div>
 
+  <div class="info">Altura (cm): <input id="altura" type="number" value="175" min="100" max="230"
+       style="width:70px;font-size:1rem;background:#334155;color:#e2e8f0;border:0;border-radius:6px;padding:4px"></div>
   <div class="info" id="info">Pulsa «Empezar» y camina con el móvil en la mano o en el bolsillo.<br>
   Puntos rojos: pasos confirmados (marcha regular) · grises: picos descartados o pendientes.</div>
 
 <script src="podometro.js"></script>
 <script>
   // ------------------------- Estado -------------------------
-  let pod = new Podometro();
+  function alturaM() {
+    const v = parseFloat(document.getElementById('altura').value);
+    return (v >= 100 && v <= 230) ? v / 100 : 1.75;
+  }
+  let pod = new Podometro({ altura: alturaM() });
   let midiendo = false;
   let crudo = [];          // muestras del sensor: [t, x, y, z]
   let procesado = [];      // salida: [n, t, y, paso (v1), paso_v2]
@@ -110,11 +122,12 @@
 
   function reiniciar() {
     if (midiendo) parar();
-    pod = new Podometro(); crudo = []; procesado = []; ultimosTiempos = []; nV1 = 0; nV2 = 0;
+    pod = new Podometro({ altura: alturaM() }); crudo = []; procesado = []; ultimosTiempos = []; nV1 = 0; nV2 = 0;
     $('bEmpezar').textContent = 'Empezar';
     $('bCSV').disabled = true;
     $('pasos').textContent = '0'; $('cadencia').textContent = '–';
     $('pasosV1').textContent = 'sin filtro: 0'; $('cadMedia').textContent = 'media –';
+    $('actividad').textContent = 'Quieto'; $('distancia').textContent = '0 m';
   }
 
   function aviso(txt) { $('info').innerHTML = '<span class="aviso">' + txt + '</span>'; }
@@ -185,6 +198,11 @@
     // La cadencia instantánea solo se muestra con la marcha confirmada (v2):
     // la autocorrelación también "ve" ritmo en gestos periódicos.
     $('cadencia').textContent = (pod.marchaActiva() && pod.cadencia) ? Math.round(pod.cadencia) : '–';
+    const act = pod.actividad();
+    $('actividad').textContent = act;
+    $('actividad').style.color = act === 'Corriendo' ? '#fbbf24' : (act === 'Andando' ? '#4ade80' : '');
+    const d = pod.distancia;
+    $('distancia').textContent = d < 1000 ? d.toFixed(0) + ' m' : (d / 1000).toFixed(2) + ' km';
     const cm = pod.cadenciaMedia();
     $('cadMedia').textContent = 'media ' + (cm ? Math.round(cm) : '–');
     if (midiendo) {
@@ -201,6 +219,7 @@
     requestAnimationFrame(dibujar);
   }
 
+  $('altura').onchange = () => { pod.c.altura = alturaM(); };
   $('bEmpezar').onclick = () => midiendo ? parar() : empezar();
   $('bReiniciar').onclick = reiniciar;
   $('bCSV').onclick = exportar;
