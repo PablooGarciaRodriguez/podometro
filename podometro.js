@@ -7,7 +7,9 @@
 //           → módulo |a| = sqrt(x² + y² + z²)
 //           → filtro FIR paso banda 0,5–3 Hz (ventana de Hamming, orden 150)
 //           → detección de picos (umbral adaptativo + periodo refractario)
+//           → confirmación por regularidad de la zancada (5 picos, ±15 %)
 //           → cadencia por autocorrelación (ventana de 5 s)
+//           → ampliaciones: andar/correr (≥140 pasos/min) y distancia
 //
 //  Todo está programado a mano (sin librerías): es el "bloque de señal
 //  explícito" que se valida frente a MATLAB (fir1 + filter).

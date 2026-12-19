@@ -1,0 +1,10 @@
+Grabacion,Reales,fs_Hz,FIR_sin_antialias,FIR_con_antialias
+mano_100.mat,100,10,100,100
+mano_100.mat,100,25,100,100
+mano_100.mat,100,50,100,100
+100_bolsillo.mat,100,10,61,100
+100_bolsillo.mat,100,25,100,100
+100_bolsillo.mat,100,50,100,100
+correr_57pasos_20seg.mat,57,10,50,54
+correr_57pasos_20seg.mat,57,25,55,55
+correr_57pasos_20seg.mat,57,50,55,55

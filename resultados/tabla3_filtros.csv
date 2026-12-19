@@ -1,0 +1,3 @@
+Filtro,Mult_por_muestra,Retardo_s,Ganancia_0Hz_dB
+FIR Hamming orden 150,151,1.5,-33.7163385781841
+IIR Butterworth (4 polos),9,0.150403017572355,-Inf

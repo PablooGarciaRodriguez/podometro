@@ -1,0 +1,8 @@
+Grabacion,Reales,FIR,ErrFIR_pct,IIR,ErrIIR_pct,V2,ErrV2_pct,Cad_pasos,Cad_autocorr,Cad_FFT
+mano_100.mat,100,100,0,99,-1,100,0,110.7,111.1,111.3
+100_bolsillo.mat,100,100,0,98,-2,100,0,118.7,120,118.7
+lento_30seg.mat,48,51,6.3,50,4.2,51,6.3,103,103.4,104
+rapido_30seg.mat,65,62,-4.6,63,-3.1,61,-6.2,125.9,130.4,133.3
+correr_57pasos_20seg.mat,57,55,-3.5,53,-7,55,-3.5,153.1,157.9,153.8
+quieto_20seg.mat,0,0,NaN,0,NaN,0,NaN,NaN,NaN,NaN
+falsos_20seg.mat,0,27,NaN,25,NaN,21,NaN,81.6,90.9,95.2
